@@ -6,6 +6,10 @@ or five machines and it keeps answering `get`, `put` and `append` as long as
 a majority of them are up and can talk to each other: through crashes,
 restarts, dropped messages and network partitions.
 
+**[Watch a live cluster in your browser](https://jtech3029.github.io/raft-kv/)**: five of these servers compiled to
+WebAssembly, with the messages between them slowed down enough to see.
+Crash the leader, unplug servers, and watch it recover.
+
 No dependencies outside the Go standard library.
 
 ## Quick start
@@ -115,6 +119,9 @@ raft/           raft.go:    the Raft peer (election, replication, persistence)
                 storage.go: on-disk and in-memory state storage
                 service.go: net/rpc adapter
 transport/      RPC client (reconnecting, with timeouts) and server
+demo/           the browser demo: the same servers on a simulated, visible network
+docs/           the demo page (GitHub Pages); rebuild the module with
+                GOOS=js GOARCH=wasm go build -ldflags="-s -w" -o docs/raftkv.wasm ./demo
 ```
 
 ## Tests

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// Longer than the server's applyTimeout, so a slow commit is
+	// Longer than the server's ApplyTimeout, so a slow commit is
 	// reported by the server rather than cut off by the client.
 	clerkCallTimeout = time.Second
 

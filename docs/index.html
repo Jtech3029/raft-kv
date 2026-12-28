@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>raft-kv: a live Raft cluster</title>
+<style>
+:root { color-scheme: dark; --bg:#0b0f17; --panel:#121826; --line:#232c3d; --text:#efefef; --muted:#9aa4b5;
+  --blue:#338ced; --amber:#f0a93b; --violet:#a78bfa; --green:#3fb97a; --slate:#64748b; --red:#ef6b6b; }
+* { box-sizing: border-box; }
+body { margin:0; background: radial-gradient(1200px 600px at 20% -10%, #17223a 0%, var(--bg) 60%); color:var(--text);
+  font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height:100vh; }
+main { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+.sub { color: var(--muted); margin: 0 0 22px; max-width: 760px; }
+a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+.panel { background: color-mix(in srgb, var(--panel) 88%, transparent); border:1px solid var(--line); border-radius:14px; padding:16px; }
+button { font: inherit; color: var(--text); background:#1b2436; border:1px solid var(--line); border-radius:8px; padding:5px 11px; cursor:pointer; }
+button:hover { border-color: var(--blue); } button:disabled { opacity:.45; cursor:default; }
+button.primary { background: var(--blue); border-color: var(--blue); color:#06121f; font-weight:600; }
+input[type=text] { font: inherit; color: var(--text); background:#0e1422; border:1px solid var(--line); border-radius:8px; padding:5px 9px; width:90px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.foot { color: var(--muted); font-size: 13px; margin-top: 22px; }
+
+.grid { display:grid; grid-template-columns: minmax(340px, 460px) 1fr; gap:16px; align-items:start; }
+@media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+svg { width:100%; height:auto; display:block; }
+.node circle.body { fill:#0e1422; stroke-width:3; transition: stroke .3s, opacity .3s; cursor:pointer; }
+.node text { fill: var(--text); text-anchor: middle; pointer-events:none; }
+.node .name { font-size: 17px; font-weight: 700; }
+.node .role { font-size: 11px; fill: var(--muted); }
+.node.leader circle.body { stroke: var(--amber); filter: drop-shadow(0 0 10px rgba(240,169,59,.75)); }
+.node.follower circle.body { stroke: var(--blue); }
+.node.down circle.body { stroke: var(--slate); stroke-dasharray: 5 5; opacity:.55; }
+.node.cut circle.halo { stroke: var(--red); stroke-dasharray: 3 6; fill:none; stroke-width:2; opacity:1; }
+.node circle.halo { opacity:0; }
+.node circle.ping { fill:none; stroke: var(--text); stroke-width:2; opacity:0; }
+.node.pinged circle.ping { animation: ping .7s ease-out; }
+@keyframes ping { from { opacity:.9; r:36px; } to { opacity:0; r:58px; } }
+.wire { stroke: var(--line); stroke-width:1; }
+.legend { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); font-size:13px; margin-top:8px; }
+.legend i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+.legend i.hollow { background:transparent !important; border:2px solid var(--muted); }
+.row { display:grid; grid-template-columns: 74px 1fr auto; gap:10px; align-items:center; padding:9px 0; border-top:1px solid var(--line); }
+.row:first-of-type { border-top:0; }
+.row .id { font-weight:700; }
+.row .state { font-size:12px; color:var(--muted); }
+.row.leader .id { color: var(--amber); }
+.log { display:flex; flex-wrap:wrap; gap:4px; min-height:24px; align-items:center; }
+.entry { font-size:12px; padding:1px 7px; border-radius:6px; border:1px dashed var(--slate); color:var(--muted); white-space:nowrap; }
+.entry.fresh { animation: pop .35s ease-out; }
+.entry.committed { border:1px solid var(--green); background: rgba(63,185,122,.16); color: var(--text); }
+.entry sup { color: var(--muted); font-size:9px; margin-left:3px; }
+@keyframes pop { from { transform: scale(.6); opacity:0; } to { transform:none; opacity:1; } }
+.note { color: var(--muted); font-size:12px; }
+.data { font-size:12px; color:var(--muted); margin-top:3px; overflow-wrap:anywhere; }
+.data b { color: var(--text); font-weight:500; }
+.btns { display:flex; gap:6px; } .btns button { font-size:12px; padding:3px 8px; }
+.client { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:6px; }
+#result { min-height:22px; font-size:13px; color:var(--muted); }
+#result.ok { color: var(--green); } #result.bad { color: var(--red); }
+h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 10px; font-weight:600; }
+ul.try { margin:10px 0 0; padding-left:18px; color:var(--muted); font-size:13px; } ul.try b { color:var(--text); font-weight:600; }
+#loading { color: var(--muted); padding: 40px 0; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A live Raft cluster</h1>
+  <p class="sub">These are five real servers from <a href="https://github.com/Jtech3029/raft-kv">raft-kv</a>, a fault-tolerant
+  key-value store, running in your browser. It is the same Go code as the server binary, compiled to WebAssembly; only the
+  network is simulated, and slowed about 20&times; so you can watch the messages. Break things and see it recover.</p>
+
+  <div class="grid">
+    <div class="panel">
+      <svg id="ring" viewBox="0 0 480 430" role="img" aria-label="Five servers in a ring exchanging messages">
+        <g id="wires"></g><g id="msgs"></g><g id="nodes"></g>
+      </svg>
+      <div class="legend">
+        <span><i style="background:var(--violet)"></i>vote request</span>
+        <span><i style="background:var(--green)"></i>new log entries</span>
+        <span><i style="background:var(--slate)"></i>heartbeat</span>
+        <span><i class="hollow"></i>reply</span>
+      </div>
+      <ul class="try">
+        <li><b>Crash the leader</b> (click it): after a few seconds of silence, another server asks for votes and takes over.</li>
+        <li><b>Write a value</b>: the leader sends it out, and it turns green once a majority has it.</li>
+        <li><b>Unplug three servers</b>: no majority, so writes stop rather than risk disagreement. Reconnect and they catch up.</li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="panel" style="margin-bottom:16px">
+        <h2>Client</h2>
+        <div class="client">
+          <input type="text" id="key" value="x" aria-label="key" class="mono">
+          <span class="mono">=</span>
+          <input type="text" id="value" value="1" aria-label="value" class="mono">
+          <button class="primary" id="put">Put</button>
+          <button id="append">Append</button>
+          <button id="random">Random write</button>
+        </div>
+        <div id="result">Loading the cluster&hellip;</div>
+      </div>
+      <div class="panel">
+        <h2>Servers: log and data</h2>
+        <div id="rows"><div id="loading">Starting five servers&hellip;</div></div>
+        <div class="legend" style="margin-top:10px">
+          <span><span class="entry committed mono">x=1<sup>t2</sup></span> committed (on a majority; t = term)</span>
+          <span><span class="entry mono">x=1<sup>t2</sup></span> not yet committed</span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="foot">Source: <a href="https://github.com/Jtech3029/raft-kv">github.com/Jtech3029/raft-kv</a> &middot;
+  the demo glue is <span class="mono">demo/main_js.go</span>.</p>
+</main>
+
+<script src="wasm_exec.js"></script>
+<script>
+const N = 5, CX = 240, CY = 215, R = 155, NS = 'http://www.w3.org/2000/svg';
+const pos = [...Array(N)].map((_, i) => {
+  const a = -Math.PI / 2 + i * 2 * Math.PI / N;
+  return { x: CX + R * Math.cos(a), y: CY + R * Math.sin(a) };
+});
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+};
+const wires = document.getElementById('wires'), msgLayer = document.getElementById('msgs'), nodeLayer = document.getElementById('nodes');
+for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++)
+  el('line', { class: 'wire', x1: pos[i].x, y1: pos[i].y, x2: pos[j].x, y2: pos[j].y }, wires);
+
+const nodeEls = pos.map((p, i) => {
+  const g = el('g', { class: 'node down', transform: `translate(${p.x},${p.y})` }, nodeLayer);
+  el('circle', { class: 'ping', r: 36 }, g);
+  el('circle', { class: 'halo', r: 43 }, g);
+  const body = el('circle', { class: 'body', r: 34 }, g);
+  const name = el('text', { class: 'name', y: -5 }, g); name.textContent = 'S' + i;
+  const role = el('text', { class: 'role', y: 9 }, g);
+  const term = el('text', { class: 'role', y: 21 }, g);
+  const title = el('title', {}, body); title.textContent = 'Click to crash or restart S' + i;
+  body.addEventListener('click', () => window.raftkvCrash && raftkvCrash(i));
+  return { g, role, term, pingUntil: 0 };
+});
+
+// ---- messages in flight
+const COLORS = { vote: 'var(--violet)', append: 'var(--green)', heartbeat: 'var(--slate)' };
+let flying = [];
+window.raftkvMessage = (from, to, kind, ms, delivered) => {
+  const [base, answer] = kind.split('-');
+  const dot = el('circle', { r: base === 'heartbeat' ? 4 : 6 }, msgLayer);
+  if (answer) { dot.setAttribute('fill', '#0b0f17'); dot.setAttribute('stroke', answer === 'no' ? 'var(--red)' : COLORS[base]); dot.setAttribute('stroke-width', 2); }
+  else dot.setAttribute('fill', COLORS[base]);
+  flying.push({ from, to, ms, delivered, dot, start: performance.now() });
+};
+window.raftkvClient = i => { nodeEls[i].pingUntil = performance.now() + 700; };
+function animate(now) {
+  flying = flying.filter(m => {
+    const t = (now - m.start) / m.ms;
+    if (t >= 1 || (!m.delivered && t >= 0.6)) { m.dot.remove(); return false; }
+    const a = pos[m.from], b = pos[m.to], inset = 34 / Math.hypot(b.x - a.x, b.y - a.y);
+    const u = inset + t * (1 - 2 * inset);
+    m.dot.setAttribute('cx', a.x + (b.x - a.x) * u);
+    m.dot.setAttribute('cy', a.y + (b.y - a.y) * u);
+    m.dot.setAttribute('opacity', m.delivered ? 1 : Math.max(0, 1 - t / 0.6));
+    return true;
+  });
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+// ---- server rows
+const rows = document.getElementById('rows');
+let rowEls = null;
+const shown = [], seen = [];
+function buildRows() {
+  rows.textContent = '';
+  rowEls = [...Array(N)].map((_, i) => {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<div><div class="id">S${i}</div><div class="state"></div></div>
+      <div><div class="log mono"></div><div class="data mono"></div></div>
+      <div class="btns"><button class="crash"></button><button class="cut"></button></div>`;
+    row.querySelector('.crash').onclick = () => raftkvCrash(i);
+    row.querySelector('.cut').onclick = () => raftkvCut(i);
+    rows.appendChild(row);
+    shown.push(''); seen.push(0);
+    return row;
+  });
+}
+function note(parent, text) { const s = document.createElement('span'); s.className = 'note'; s.textContent = text; parent.appendChild(s); }
+function draw() {
+  const state = JSON.parse(raftkvState());
+  const now = performance.now();
+  state.forEach((s, i) => {
+    const role = !s.up ? 'crashed' : s.leader ? 'leader' : 'follower';
+    nodeEls[i].g.setAttribute('class', 'node ' + (!s.up ? 'down' : role) + (s.cut ? ' cut' : '') + (now < nodeEls[i].pingUntil ? ' pinged' : ''));
+    nodeEls[i].role.textContent = role;
+    nodeEls[i].term.textContent = s.up ? 'term ' + s.term : '';
+    const row = rowEls[i];
+    row.className = 'row' + (s.up && s.leader ? ' leader' : '');
+    row.querySelector('.state').textContent = role + (s.cut ? ', unplugged' : '');
+    row.querySelector('.crash').textContent = s.up ? 'Crash' : 'Restart';
+    row.querySelector('.cut').textContent = s.cut ? 'Reconnect' : 'Unplug';
+
+    const log = s.log || [], key = JSON.stringify([log, s.commit, s.data, s.up]);
+    if (key === shown[i]) return;
+    shown[i] = key;
+    const logEl = row.querySelector('.log'); logEl.textContent = '';
+    if (!s.up) { note(logEl, 'memory lost; its log is safe in storage'); seen[i] = 0; }
+    else if (!log.length) note(logEl, 'empty log');
+    else {
+      const from = Math.max(0, log.length - 8);
+      if (from > 0) note(logEl, '+' + from + ' earlier');
+      log.slice(from).forEach((e, j) => {
+        const span = document.createElement('span');
+        span.className = 'entry' + (from + j < s.commit ? ' committed' : '') + (from + j >= seen[i] ? ' fresh' : '');
+        span.textContent = e.text;
+        const sup = document.createElement('sup'); sup.textContent = 't' + e.term; span.appendChild(sup);
+        logEl.appendChild(span);
+      });
+      seen[i] = log.length;
+    }
+    const dataEl = row.querySelector('.data'); dataEl.textContent = '';
+    if (s.up && s.data && s.data.length) { dataEl.append('data: '); const b = document.createElement('b'); b.textContent = s.data.join('   '); dataEl.appendChild(b); }
+  });
+}
+
+// ---- client
+const result = document.getElementById('result'), keyIn = document.getElementById('key'), valueIn = document.getElementById('value');
+let busy = false;
+function send(op, key, value) {
+  if (busy || !window.raftkvWrite || !key) return;
+  busy = true;
+  for (const b of document.querySelectorAll('.client button')) b.disabled = true;
+  result.className = ''; result.textContent = 'Sending ' + key + (op === 'Put' ? '=' : '+=') + value + ' …';
+  raftkvWrite(op, key, value, (ok, server, ms) => {
+    busy = false;
+    for (const b of document.querySelectorAll('.client button')) b.disabled = false;
+    result.className = ok ? 'ok' : 'bad';
+    result.textContent = ok ? `Committed through leader S${server} in ${(ms / 1000).toFixed(1)} s. Every server will apply it.`
+                            : 'No server could commit it: there is no leader with a majority right now. Nothing was acknowledged.';
+  });
+}
+document.getElementById('put').onclick = () => send('Put', keyIn.value.trim(), valueIn.value);
+document.getElementById('append').onclick = () => send('Append', keyIn.value.trim(), valueIn.value);
+document.getElementById('random').onclick = () => {
+  const k = 'xyz'[Math.floor(Math.random() * 3)], v = String(Math.floor(Math.random() * 90) + 10);
+  keyIn.value = k; valueIn.value = v; send(Math.random() < 0.6 ? 'Put' : 'Append', k, v);
+};
+
+window.raftkvReady = () => {
+  buildRows(); draw(); setInterval(draw, 120);
+  result.textContent = 'Waiting for the first election (about 5 seconds), then try a write.';
+};
+const go = new Go();
+WebAssembly.instantiateStreaming(fetch('raftkv.wasm'), go.importObject)
+  .then(r => go.run(r.instance))
+  .catch(err => { result.className = 'bad'; result.textContent = 'Could not start the cluster: ' + err; });
+</script>
+</body>
+</html>

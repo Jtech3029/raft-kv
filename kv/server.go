@@ -9,9 +9,10 @@ import (
 	"github.com/Jtech3029/raft-kv/raft"
 )
 
-// How long a handler waits for its command to be applied before telling
-// the client to try another server.
-const applyTimeout = 400 * time.Millisecond
+// ApplyTimeout is how long a handler waits for its command to be applied
+// before telling the client to try another server. Set it before starting
+// any server.
+var ApplyTimeout = 400 * time.Millisecond
 
 // Op is the command replicated through the Raft log.
 type Op struct {
@@ -68,6 +69,18 @@ func NewServer(peers []raft.Peer, me int, storage raft.Storage) (*Server, error)
 
 // Raft returns the Raft peer underneath this server.
 func (kv *Server) Raft() *raft.Raft { return kv.rf }
+
+// Snapshot returns a copy of the key-value data as this server currently
+// has it. Unlike Get it does not go through the log, so it may be stale.
+func (kv *Server) Snapshot() map[string]string {
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
+	data := make(map[string]string, len(kv.kvMap))
+	for key, value := range kv.kvMap {
+		data[key] = value
+	}
+	return data
+}
 
 // Close stops the server and its Raft peer.
 func (kv *Server) Close() {
@@ -147,7 +160,7 @@ func (kv *Server) propose(op Op) bool {
 		// If something else was applied at our index, a new leader
 		// overwrote our entry.
 		return applied.ClientId == op.ClientId && applied.RequestId == op.RequestId
-	case <-time.After(applyTimeout):
+	case <-time.After(ApplyTimeout):
 	case <-kv.done:
 	}
 	kv.mu.Lock()

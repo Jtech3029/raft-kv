@@ -19,6 +19,22 @@ import (
 	"time"
 )
 
+// Timing. The defaults suit servers on one network. To change them, set
+// them before the first call to Make; every server in a cluster should use
+// the same values.
+var (
+	// How often the leader sends heartbeats.
+	HeartbeatInterval = 50 * time.Millisecond
+
+	// A server that hears nothing from a leader for this long starts an
+	// election. Each wait is random, between one and two times this value,
+	// so that servers rarely time out together.
+	ElectionTimeout = 150 * time.Millisecond
+
+	// How often a server checks for newly committed entries to apply.
+	ApplyInterval = 10 * time.Millisecond
+)
+
 // Peer is a connection to one other Raft server. Call sends an RPC and
 // waits for the reply; it returns false if the request or the reply was
 // lost, the server is unreachable, or it took too long. It must always
@@ -75,6 +91,30 @@ func (rf *Raft) GetState() (int, bool) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 	return rf.currentTerm, rf.isLeader
+}
+
+// Status is a snapshot of a server's state, for monitoring and debugging.
+type Status struct {
+	Term        int
+	VotedFor    int // -1 if it has not voted in this term
+	IsLeader    bool
+	CommitIndex int
+	LastApplied int
+	Log         []LogEntry // Log[i] is the entry at index i+1
+}
+
+// Status returns a snapshot of this server's state.
+func (rf *Raft) Status() Status {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	return Status{
+		Term:        rf.currentTerm,
+		VotedFor:    rf.votedFor,
+		IsLeader:    rf.isLeader,
+		CommitIndex: rf.commitIndex,
+		LastApplied: rf.lastApplied,
+		Log:         append([]LogEntry(nil), rf.log[1:]...),
+	}
 }
 
 // save Raft's persistent state to stable storage,
@@ -310,12 +350,12 @@ func (rf *Raft) sendAppendEntries(server int, args AppendEntriesArgs, reply *App
 }
 
 // sendHeartbeats runs in the background until the server is killed.
-// Every 50ms it checks whether we are the leader. If so, it sends an
+// Every HeartbeatInterval it checks whether we are the leader. If so, it sends an
 // AppendEntries heartbeat to every other server; otherwise it just
 // keeps checking.
 func (rf *Raft) sendHeartbeats() {
 	for !rf.killed() {
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(HeartbeatInterval)
 
 		rf.mu.Lock()
 		if !rf.isLeader {
@@ -343,7 +383,7 @@ func (rf *Raft) sendHeartbeats() {
 				var reply AppendEntriesReply
 				ok := rf.sendAppendEntries(server, args, &reply)
 				if !ok {
-					return // RPC lost; we'll send another in 50ms
+					return // RPC lost; the next heartbeat will try again
 				}
 
 				rf.mu.Lock()
@@ -367,7 +407,7 @@ func (rf *Raft) sendHeartbeats() {
 // for each newly committed entry, in order, on applyCh.
 func (rf *Raft) applier() {
 	for !rf.killed() {
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(ApplyInterval)
 
 		rf.mu.Lock()
 		var msgs []ApplyMsg
@@ -441,12 +481,11 @@ func (rf *Raft) sendLogToAll(args AppendEntriesArgs) {
 }
 
 // heartbeat runs in the background until the server is killed.
-// Each round it sleeps for a random 150-300ms timeout. If no
+// Each round it sleeps for a random election timeout. If no
 // AppendEntries arrived during that window, it starts an election.
 func (rf *Raft) heartbeat() {
 	for !rf.killed() {
-		randomMs := rand.Intn(150) + 150
-		timeout := time.Duration(randomMs) * time.Millisecond
+		timeout := ElectionTimeout + time.Duration(rand.Int63n(int64(ElectionTimeout)))
 		time.Sleep(timeout)
 
 		rf.mu.Lock()
